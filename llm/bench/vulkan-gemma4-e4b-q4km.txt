@@ -1,0 +1,16 @@
+ Container llama Stopping 
+ Container llama Stopped 
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = AMD Radeon 890M Graphics (RADV STRIX1) (radv) | uma: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 64 | shared memory: 65536 | int dot: 1 | matrix cores: KHR_coopmat
+load_backend: loaded Vulkan backend from /app/libggml-vulkan.so
+load_backend: loaded CPU backend from /app/libggml-cpu-zen4.so
+| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | Vulkan     |  99 |   0 |           pp512 |        621.93 ± 1.99 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | Vulkan     |  99 |   0 |          pp4096 |        603.81 ± 1.04 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | Vulkan     |  99 |   0 |           tg128 |         22.13 ± 0.00 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | Vulkan     |  99 |   1 |           pp512 |        673.18 ± 1.90 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | Vulkan     |  99 |   1 |          pp4096 |        644.32 ± 0.98 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | Vulkan     |  99 |   1 |           tg128 |         22.36 ± 0.04 |
+
+build: 99b95488c (11371)

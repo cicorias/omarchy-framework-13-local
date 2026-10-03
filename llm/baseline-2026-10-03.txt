@@ -1,0 +1,21 @@
+# Host baseline before LLM container work — 2026-10-03T11:34:34-04:00
+## docker system df
+TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
+Images          0         0         0B        0B
+Containers      0         0         0B        0B
+Local Volumes   0         0         0B        0B
+Build Cache     0         0         0B        0B
+## images
+## volumes
+## containers
+## networks
+bridge bridge
+host host
+none null
+## root fs
+/dev/mapper/root  1.9T  136G  1.7T   8% /
+## pacman package count
+977
+## gtt used / total (bytes)
+391806976
+33329442816

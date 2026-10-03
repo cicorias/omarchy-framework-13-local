@@ -1,0 +1,14 @@
+ggml_cuda_init: found 1 ROCm devices (Total VRAM: 31785 MiB):
+  Device 0: AMD Radeon 890M Graphics, gfx1150 (0x1150), VMM: no, Wave Size: 32, VRAM: 31785 MiB
+load_backend: loaded ROCm backend from /app/libggml-hip.so
+load_backend: loaded CPU backend from /app/libggml-cpu-zen4.so
+| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | ROCm       |  99 |   0 |           pp512 |       564.66 ± 14.13 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | ROCm       |  99 |   0 |          pp4096 |        503.02 ± 3.29 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | ROCm       |  99 |   0 |           tg128 |         17.79 ± 0.14 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | ROCm       |  99 |   1 |           pp512 |        546.87 ± 4.85 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | ROCm       |  99 |   1 |          pp4096 |        507.87 ± 2.87 |
+| gemma4 E4B Q4_K - Medium       |   4.95 GiB |     7.52 B | ROCm       |  99 |   1 |           tg128 |         18.49 ± 0.06 |
+
+build: 99b95488c (11371)

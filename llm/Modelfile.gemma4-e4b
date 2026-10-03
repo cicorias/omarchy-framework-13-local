@@ -1,0 +1,2 @@
+# Import the LM Studio GGUF into Ollama's store (copies ~5 GB into the ollama-models volume).
+FROM /models/lmstudio/lmstudio-community/gemma-4-E4B-it-GGUF/gemma-4-E4B-it-Q4_K_M.gguf
