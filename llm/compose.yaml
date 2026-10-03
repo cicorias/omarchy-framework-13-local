@@ -1,103 +1,40 @@
 name: llm
 
-# Local LLM serving on Radeon 890M (gfx1150, 31 GiB GTT). Host stays untouched:
-# everything below lives in Docker images/volumes. See HOST-CHANGES.md.
-# Run ONE GPU service at a time — they all share the same GTT pool.
-
-x-limits: &limits
-  restart: "no"                   # start explicitly while vetting
-  cpus: "16"                      # leave headroom for the desktop
-  mem_limit: 40g                  # CPU-side cap (verify GTT accounting, see docs)
-  memswap_limit: 40g              # never swap weights
-  shm_size: 2g
-  ulimits: { memlock: -1 }
-
-x-llama-env: &llama-env
-  LLAMA_ARG_PORT: "8080"
-  LLAMA_ARG_MODELS_PRESET: /config/models.ini
-  LLAMA_ARG_MODELS_MAX: "1"       # one resident model
-  LLAMA_ARG_N_GPU_LAYERS: all
-  LLAMA_ARG_FLASH_ATTN: "on"
-  LLAMA_ARG_CTX_SIZE: "16384"
-  LLAMA_ARG_CACHE_TYPE_K: q8_0
-  LLAMA_ARG_CACHE_TYPE_V: q8_0
-  LLAMA_ARG_N_PARALLEL: "1"
-  LLAMA_ARG_ENDPOINT_METRICS: "1"
-  LLAMA_CACHE: /cache             # -hf downloads land in the named volume
-
-x-llama-vols: &llama-vols
-  - ./models.ini:/config/models.ini:ro
-  - llama-cache:/cache
-  - ${HOME}/.lmstudio/models:/models/lmstudio:ro   # reuse existing GGUFs, read-only
+# llama.cpp llama-server on Radeon 890M (gfx1150) via Vulkan/RADV — the benchmark winner.
+# Router mode: models are defined in models.ini and loaded on first request.
+# A/B setup with ROCm and Ollama lives in compose.all.yaml. Host changes: HOST-CHANGES.md.
 
 services:
-  llama:                          # DEFAULT: llama.cpp + Vulkan (RADV)
-    <<: *limits
-    image: ghcr.io/ggml-org/llama.cpp:server-vulkan
+  llama:
+    # Vetted build b11371; bump by pulling :server-vulkan and updating the digest.
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan@sha256:4507f4ad728c615e2a09c982c3a4a2ff02abb0f07727710c0e75bb4de951ac5a
     container_name: llama
-    ports: ["127.0.0.1:8080:8080"]                   # loopback only; Docker bypasses ufw
-    devices: [/dev/dri]
-    volumes: *llama-vols
+    restart: "no"                 # start explicitly: docker compose up -d
+    ports: ["127.0.0.1:8080:8080"]   # loopback only; Docker bypasses ufw
+    devices: [/dev/dri]           # Vulkan needs only the render node
+    cpus: "16"                    # leave headroom for the desktop
+    mem_limit: 40g                # CPU-side only; GPU memory (GTT) is not counted here
+    memswap_limit: 40g            # never swap weights
+    shm_size: 2g
+    ulimits: { memlock: -1 }
+    volumes:
+      - ./models.ini:/config/models.ini:ro
+      - llama-cache:/cache
+      - ${HOME}/.lmstudio/models:/models/lmstudio:ro   # reuse existing GGUFs, read-only
     environment:
-      <<: *llama-env
+      LLAMA_ARG_PORT: "8080"
+      LLAMA_ARG_MODELS_PRESET: /config/models.ini
+      LLAMA_ARG_MODELS_MAX: "1"     # one resident model: all share the 31 GiB GTT pool
+      LLAMA_ARG_N_GPU_LAYERS: all
+      LLAMA_ARG_FLASH_ATTN: "on"
+      LLAMA_ARG_CTX_SIZE: "16384"
+      LLAMA_ARG_CACHE_TYPE_K: q8_0
+      LLAMA_ARG_CACHE_TYPE_V: q8_0
+      LLAMA_ARG_N_PARALLEL: "1"
+      LLAMA_ARG_ENDPOINT_METRICS: "1"
+      LLAMA_CACHE: /cache           # -hf downloads land in the named volume
       GGML_VK_VISIBLE_DEVICES: "0"
       # GGML_VK_DISABLE_MMVQ: "1"   # only if Gemma-4 output loops/corrupts (llama.cpp #27007)
 
-  llama-rocm:                     # A/B: docker compose --profile rocm up -d llama-rocm
-    <<: *limits
-    profiles: [rocm]
-    image: ghcr.io/ggml-org/llama.cpp:server-rocm    # gfx1150 compiled in, ~7 GiB
-    container_name: llama-rocm
-    ports: ["127.0.0.1:8081:8080"]
-    devices: [/dev/kfd, /dev/dri]
-    security_opt: [seccomp=unconfined]
-    volumes: *llama-vols
-    environment:
-      <<: *llama-env
-      GPU_MAX_HW_QUEUES: "1"
-      # Do NOT set GGML_CUDA_ENABLE_UNIFIED_MEMORY (garbled output on gfx1150, llama.cpp #27727)
-      # HSA_OVERRIDE_GFX_VERSION: "11.5.1"   # fallback only on "invalid device function"
-
-  ollama:                         # optional: docker compose --profile ollama up -d ollama
-    <<: *limits
-    profiles: [ollama]
-    image: ollama/ollama:rocm
-    container_name: ollama
-    ports: ["127.0.0.1:11434:11434"]
-    devices: [/dev/kfd, /dev/dri]
-    volumes:
-      - ollama-models:/root/.ollama
-      - ${HOME}/.lmstudio/models:/models/lmstudio:ro   # import GGUFs via Modelfile FROM
-    environment:
-      OLLAMA_IGPU_ENABLE: "1"     # REQUIRED: Ollama drops non-gfx1151 iGPUs by default
-      OLLAMA_KEEP_ALIVE: 30m
-      OLLAMA_MAX_LOADED_MODELS: "1"
-      OLLAMA_NUM_PARALLEL: "1"
-      OLLAMA_CONTEXT_LENGTH: "16384"
-      OLLAMA_FLASH_ATTENTION: "1"
-      OLLAMA_KV_CACHE_TYPE: q8_0
-      GPU_MAX_HW_QUEUES: "1"
-
-  ollama-vulkan:                  # optional: docker compose --profile ollama-vulkan up -d ollama-vulkan
-    <<: *limits
-    profiles: [ollama-vulkan]
-    image: ollama/ollama:latest   # ships mesa-vulkan-drivers (RADV) via libvulkan1's Recommends
-    container_name: ollama-vulkan
-    ports: ["127.0.0.1:11435:11434"]
-    devices: [/dev/dri]           # no CAP_PERFMON needed: free memory was reported without it
-    volumes:
-      - ollama-models:/root/.ollama
-      - ${HOME}/.lmstudio/models:/models/lmstudio:ro   # import GGUFs via Modelfile FROM
-    environment:
-      OLLAMA_IGPU_ENABLE: "1"     # REQUIRED here too: Vulkan iGPUs are dropped by default
-      OLLAMA_VULKAN: "1"
-      OLLAMA_KEEP_ALIVE: 30m
-      OLLAMA_MAX_LOADED_MODELS: "1"
-      OLLAMA_NUM_PARALLEL: "1"
-      OLLAMA_CONTEXT_LENGTH: "16384"
-      OLLAMA_FLASH_ATTENTION: "1"
-      OLLAMA_KV_CACHE_TYPE: q8_0
-
 volumes:
   llama-cache:
-  ollama-models:

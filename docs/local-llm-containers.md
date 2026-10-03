@@ -2,7 +2,8 @@
 
 Machine: Omarchy (Arch), kernel 7.2.5, Docker 29.7.2. Tested 2026-10-03.
 
-**Files:** [`~/Work/llm/`](../llm/): `compose.yaml`, `models.ini`, `chat.py`,
+**Files:** [`~/Work/llm/`](../llm/): `compose.yaml` (llama.cpp Vulkan only, digest-pinned),
+`compose.all.yaml` (all four engines for A/B), `models.ini`, `chat.py`,
 `Modelfile.gemma4-e4b`, `bench/`. All host-side changes, with undo commands, are in
 [`llm/HOST-CHANGES.md`](../llm/HOST-CHANGES.md).
 **Host packages installed: none.** The kernel, boot, `/etc` and BIOS were not changed.
@@ -68,19 +69,19 @@ Community data on Llama-2-7B had suggested ROCm might win prompt processing. Tha
 
 ```bash
 cd ~/Work/llm
-docker compose up -d llama                 # Vulkan llama-server on 127.0.0.1:8080 (web UI + OpenAI API)
+docker compose up -d                       # compose.yaml: Vulkan llama-server on 127.0.0.1:8080 (web UI + OpenAI API)
 python3 chat.py "hello"                    # stdlib-only smoke test; prints speed
-docker compose stop llama
+docker compose stop
 
-# A/B and alternatives (run ONE GPU service at a time; they share the GTT pool)
-docker compose --profile rocm up -d llama-rocm              # :8081
-docker compose --profile ollama up -d ollama                # :11434
-docker compose --profile ollama-vulkan up -d ollama-vulkan  # :11435
+# A/B and alternatives: compose.all.yaml (run ONE GPU service at a time; they share the GTT pool)
+docker compose -f compose.all.yaml --profile rocm up -d llama-rocm              # :8081
+docker compose -f compose.all.yaml --profile ollama up -d ollama                # :11434
+docker compose -f compose.all.yaml --profile ollama-vulkan up -d ollama-vulkan  # :11435
 ```
 
-- **Adding a model:** add a `[name]` section to `models.ini`, using either `model = /models/lmstudio/...gguf` or `hf-repo = user/repo:Q4_K_M`, then `docker compose restart llama`. The router only reads presets at startup.
+- **Adding a model:** add a `[name]` section to `models.ini`, using either `model = /models/lmstudio/...gguf` or `hf-repo = user/repo:Q4_K_M`, then `docker compose restart`. The router only reads presets at startup.
 - **Benchmarking a backend:** `docker run --rm --device /dev/dri -v ~/.lmstudio/models:/m:ro --entrypoint /app/llama ghcr.io/ggml-org/llama.cpp:server-vulkan bench -m /m/<file>.gguf -ngl 99 -fa 1 -p 512 -n 128`
-- **Pinning:** the images are rebuilt daily and "not tested by CI beyond being built". Once a build works, pin it in `compose.yaml` by the digest recorded in `HOST-CHANGES.md`.
+- **Pinning:** the images are rebuilt daily and "not tested by CI beyond being built", so `compose.yaml` pins the vetted b11371 digest. To upgrade: `docker pull ghcr.io/ggml-org/llama.cpp:server-vulkan`, re-run the benchmark, then update the digest.
 
 ## Not done (host changes, documented only)
 

@@ -15,7 +15,7 @@ Baseline before any change: [`baseline-2026-10-03.txt`](baseline-2026-10-03.txt)
 | 5 | Image `ollama/ollama:latest` (0.35.1) | `/var/lib/docker` | 9.37 GB | `docker image rm ollama/ollama:latest` |
 | 6 | Volume `llm_ollama-models` (Gemma-4 E4B imported from the LM Studio GGUF) | `/var/lib/docker/volumes` | 5.3 GB | `docker volume rm llm_ollama-models` |
 | 7 | Volume `llm_llama-cache` (empty; for `-hf` downloads) | `/var/lib/docker/volumes` | 0 B | `docker volume rm llm_llama-cache` |
-| 8 | 4 stopped containers (`llama`, `llama-rocm`, `ollama`, `ollama-vulkan`) and network `llm_default` | Docker | 18 MB | `docker compose --profile '*' down` |
+| 8 | 4 stopped containers (`llama`, `llama-rocm`, `ollama`, `ollama-vulkan`) and network `llm_default` | Docker | 18 MB | `docker compose -f compose.all.yaml --profile '*' down` |
 | 9 | Files in `~/Work/llm/` and `~/Work/docs/local-llm-containers.md` | your repo | small | `git` / `rm` |
 | 10 | Claude Code `permissions.ask` rules (package installs and `sudo` always prompt) | `~/.claude/settings.json` | — | delete the `permissions` block |
 
@@ -33,7 +33,7 @@ Never touched: pacman/AUR packages, `/etc`, kernel cmdline/bootloader, sysctl, u
 
 ```bash
 cd ~/Work/llm
-docker compose --profile '*' down -v --rmi all   # containers, network, both volumes, all 4 images
+docker compose -f compose.all.yaml --profile '*' down -v --rmi all   # containers, network, both volumes, all 4 images
 docker builder prune -af
 ```
 
