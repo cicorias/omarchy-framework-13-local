@@ -1,9 +1,18 @@
 # PyTorch on ROCm — Framework 13, Ryzen AI 9 HX 370 / Radeon 890M
 
-Target machine: Framework Laptop 13 (AMD Ryzen AI 300 Series), Omarchy 4.0 (Arch), kernel 7.1.8.
+Target machine: Framework Laptop 13 (AMD Ryzen AI 300 Series), Omarchy 4.6 (Arch), kernel 7.3.6.
 
-**Bottom line: real GPU acceleration works.** `gfx1150` is a first-class, prebuilt target in
-upstream PyTorch ROCm wheels — not a `HSA_OVERRIDE` hack. Evidence in [Compatibility](#compatibility-what-was-actually-verified).
+**Bottom line: real GPU acceleration works, and it is now officially supported.** `gfx1150` is listed
+in AMD's ROCm 10.2 compatibility matrix, and the official PyTorch ROCm wheels pull in a dedicated
+`rocm-sdk-device-gfx1150` kernel package. You don't need the `HSA_OVERRIDE` hack. Evidence is in
+[Compatibility](#compatibility-what-was-actually-verified).
+
+> **Revision 2026-12-05.** First compiled 2026-08-22 (ROCm 7.2.4, torch 2.13, Omarchy 4.0). Re-verified
+> against ROCm 10.2.0, torch 2.15.0, Arch `extra` and Docker Hub. Since August:
+> - the wheels no longer bundle ROCm: they depend on AMD's `rocm` packages on PyPI
+> - Omarchy 4.6 raised GPU-addressable memory from 31 GB to 54 GiB
+> - MIOpen now ships gfx1150 kernels
+> - AMD supports gfx1150 officially, on Ubuntu only
 
 ---
 
@@ -14,142 +23,137 @@ upstream PyTorch ROCm wheels — not a `HSA_OVERRIDE` hack. Evidence in [Compati
 | CPU | Ryzen AI 9 HX 370, Zen 5, 12C/24T | `/proc/cpuinfo` |
 | CPU ISA | AVX-512 incl. `avx512_bf16`, `avx512_vnni` | `/proc/cpuinfo` flags |
 | iGPU | Radeon 890M, RDNA 3.5 | `lspci` `1002:150e` |
-| **ROCm target** | **`gfx1150`** | `gfx_target_version=110500` in `/sys/devices/virtual/kfd/kfd/topology/nodes/1/properties` |
-| Compute device | `/dev/kfd`, `/dev/dri/renderD128` | both present, mode **`0666`** |
+| **ROCm target** | **`gfx1150`** | `rocminfo` → `gfx1150`, "AMD Radeon 890M Graphics" (2026-12-05) |
+| Compute device | `/dev/kfd`, `/dev/dri/renderD128` | both present, `/dev/kfd` mode **`0666`** |
 | VRAM carve-out | 512 MB | `mem_info_vram_total` |
-| GTT (GPU-addressable RAM) | **31 GB** | `mem_info_gtt_total` = 33329852416 |
-| System RAM | 62 GB | `free` |
-| NPU | XDNA2, `amdxdna` loaded, `/dev/accel/accel0` | `lsmod`, `modinfo` |
-| Host Python | 3.14.7 (only version installed) | `python3 -V` |
+| GTT (GPU-addressable RAM) | **54 GiB** (all RAM but 8 GiB) | `mem_info_gtt_total` = 58063142912; kernel cmdline `ttm.pages_limit=14175572`, set by Omarchy 4.6 |
+| System RAM | 62 GiB | `free` |
+| NPU | XDNA2, `amdxdna` loaded, `/dev/accel/accel0` | `lsmod`, `ls /dev/accel` |
+| Host Python | 3.14.10 | `python3 -V` |
+| `uv` | already installed (through mise) | `which uv` |
+| Host ROCm tools | `rocminfo`, `amdsmi`, `rocm-smi-lib`, `rocm-core` 10.2 | Omarchy installs them (`install/hardware/amd/rocm.sh`) so btop can read the GPU. **No HIP runtime, no PyTorch.** |
 
 Two things above matter more than they look:
 
-- **`/dev/kfd` is `0666`.** The classic "Ubuntu container on Arch host" failure — where the
-  container's `render` group GID doesn't match the host's — **cannot bite you here**. Permissions
-  are wide open regardless of GID.
-- **VRAM is only 512 MB; the GPU reaches the other 31 GB through GTT.** Some tools report only the
+- **`/dev/kfd` is `0666`.** In the usual failure for an Ubuntu container on an Arch host, the
+  container's `render` group GID doesn't match the host's. **That can't happen here**, because
+  permissions are open regardless of GID.
+- **VRAM is only 512 MB; the GPU reaches the other 54 GiB through GTT.** Some tools report only the
   512 MB carve-out and refuse to run. See [Memory](#memory).
 
 ---
 
 ## Compatibility: what was actually verified
 
-Rather than trusting docs, kernel binaries were inspected directly.
+These findings come from reading the published files directly rather than trusting docs (2026-12-05).
 
-### Upstream PyTorch ROCm wheel — **gfx1150 present**
+### AMD's official position — **supported (Ubuntu / Windows only)**
 
-Read the zip central directory of `torch-2.13.0+rocm7.2-cp312-cp312-manylinux_2_28_x86_64.whl`
-(6.2 GB) via HTTP range request, no full download:
+- The ROCm 10.2.0 compatibility matrix (released 2026-11-18) lists **gfx1150 (Strix Point: Ryzen AI 9 HX 370,
+  Radeon 890M/880M)** under Ryzen APUs, with no preview or experimental label.
+- The supported OSes for Ryzen are **Ubuntu 26.04.1 (GA kernel 7.0), Ubuntu 24.04.5 (HWE 7.0), and Windows 11 25H2**.
+  Arch isn't listed. Ryzen chips use the graphics driver built into the kernel (no DKMS).
+- [ROCm issue #5108](https://github.com/ROCm/ROCm/issues/5108) (HX 370 / gfx1150) is now **closed**.
+- What this means in practice: the **userspace** (libraries) is supported. Arch is "unsupported" only
+  because AMD doesn't test it. The kernel driver on this machine (7.3.6) is newer than the 7.0 AMD qualifies.
 
-| gfx target | entries in wheel |
+### Official PyTorch wheel — **gfx1150 kernels come in a separate AMD package**
+
+The newest ROCm build on `download.pytorch.org` is **`torch-2.15.0+rocm10.0`**. The `rocm10.1`
+index exists but has no torch builds yet, and there is no `rocm10.2` index.
+
+**The wheel changed shape since August.** It is now 1.74 GB, down from 6.2 GB, and contains **no** per-GPU
+kernels. Its metadata (read from the wheel by HTTP range request) says:
+
+```
+Requires-Dist: rocm[device-all,libraries]==10.0.*
+Requires-Dist: triton-rocm~=3.9.0
+```
+
+So pip also installs AMD's ROCm SDK wheels (served from `stable.repo.amd.com` through the same index).
+`device-all` includes **`rocm-sdk-device-gfx1150==10.0.0`**, which contains:
+
+| Library | gfx1150 files |
 |---|---|
-| gfx1100 (RX 7900) | 191 |
-| gfx1151 (Strix Halo) | 191 |
-| **gfx1150 (this machine)** | **191** |
-| gfx115x (aotriton) | 3472 |
+| rocBLAS | 150 |
+| hipBLASLt | 100 |
+| MIOpen CK grouped conv | `libMIOpenCKGroupedConv_gfx1150.so` |
 
-Identical count to fully-supported dGPUs. Files are
-`torch/lib/rocblas/library/*_gfx1150.{co,dat}` (96) and
-`torch/lib/hipblaslt/library/*_gfx1150.{co,dat,hsaco}` (95).
+Companion wheels on the same index: `torchvision 0.29.2+rocm10.0` (requires `torch>=2.14.0`, so
+it's compatible) and `torchaudio 2.11.1+rocm10.0`. Torch has wheels for cp312 and cp314.
 
-**`gfx115x` covers 1150/1151/1152/1153 — so aotriton Flash Attention / fused SDPA is built for this GPU.**
+### Arch `extra` (ROCm 10.2) — **gfx1150 present**
 
-### Arch `extra` ROCm 7.2.4 packages — **gfx1150 present**
+These figures come from the archlinux.org package and file listings:
 
-From the `extra.files` database:
-
-| Package | gfx1150? | Full target list |
+| Package | Version | gfx1150? |
 |---|---|---|
-| `rocblas` 7.2.4 | ✅ 96 files | gfx900…gfx950, gfx1010–1036, gfx1100–1103, **1150, 1151, 1152, 1153**, 1200, 1201 |
-| `hipblaslt` 7.2.4 | ✅ 95 files | gfx908–950, gfx1100–1103, **1150, 1151**, 1200, 1201 |
-| `python-aotriton` 0.13b | ✅ via `gfx115x` | gfx110x, **gfx115x**, gfx120x, gfx950 |
-| `ollama-rocm` | ✅ 96 files | (same list as rocblas) |
-| **`miopen-hip` 7.2.4** | ❌ **absent** | gfx803, 900, 906, 908, 90a, 942, 950, **gfx1030 only** |
+| `python-pytorch-opt-rocm` | 2.15.0-2 | built against the packages below |
+| `rocblas` | 10.2-2 | ✅ 150 files |
+| `hipblaslt` | 10.2-2 | ✅ 101 files |
+| **`miopen-hip`** | 10.2-1 | ✅ **now present**: `libMIOpenCKGroupedConv_gfx1150.so` (was absent in 7.2.4) |
+| `python-aotriton` | 0.15b-2 | covers `gfx115x` |
 
-### The MIOpen gap — the one real caveat
+### The MIOpen gap — narrowed, not closed
 
-MIOpen ships **no prebuilt kernel/perf database for gfx1150** (it only covers CDNA plus gfx1030).
-MIOpen drives **convolutions**. Consequences:
+In August, MIOpen had **no** gfx1150 kernels, so every convolution was compiled on the fly. ROCm 10.x
+ships precompiled CK grouped-conv kernels for gfx1150, which is a real improvement. **But the
+tuned performance databases** (`share/miopen/db/*.db.txt`, `*.HIP.fdb.txt`) exist only for a 40-CU
+gfx1151 (Strix Halo, `gfx115128`), **not for the 890M**. So:
 
-- Conv layers still work — MIOpen JIT-compiles kernels at runtime.
-- **First run of each new conv shape stalls** (seconds to minutes) while compiling.
-- Kernels are **untuned**, so CNN throughput is below what the hardware could do.
-- GEMM-bound work (transformers, LLMs, linear layers) is **unaffected** — that's rocBLAS/hipBLASLt, which are fully tuned.
+- Convolutions work and should start faster than before.
+- Convolution shapes without a precompiled kernel still compile on first use, and tuning is generic.
+- GEMM-bound work (transformers, LLMs, linear layers) is **unaffected**. That runs on rocBLAS and hipBLASLt.
 
-Mitigation: warm the cache once and keep it. `MIOPEN_USER_DB_PATH` / `MIOPEN_FIND_MODE=FAST`
-(see [Environment](#environment-variables)). **Prefer transformer workloads over CNNs on this machine.**
+The mitigation is unchanged: keep the MIOpen cache (see [Environment](#environment-variables)).
+Transformer workloads are still the better fit than CNNs.
 
-### AMD's official position
+### AMD TheRock nightlies
 
-- AMD's Radeon compatibility matrix says "Ryzen APUs (AI Max 300 Series, select AI 400 Series &
-  **select** AI 300 Series)" — it does **not** enumerate gfx1150.
-- [ROCm issue #5108](https://github.com/ROCm/ROCm/issues/5108) ("Linux AMD Ryzen AI 9 HX 370 w/
-  Radeon 890M gfx1150") is still open, labelled *Feature Request / Under Investigation*.
-- AMD's TheRock nightly index has a **gfx1150 ROCm SDK but no torch wheel**:
-
-  | Index | torch wheels? |
-  |---|---|
-  | `rocm.nightlies.amd.com/v2/gfx1151/` | ✅ torch, torchvision, torchaudio, triton, jax |
-  | `rocm.nightlies.amd.com/v2/gfx110X-dgpu/` | ✅ torch, torchvision, torchaudio |
-  | `rocm.nightlies.amd.com/v2/gfx1150/` | ❌ **only `rocm-sdk-libraries-gfx1150`** |
-
-**Read this as: officially "unsupported", practically built and shipped.** The kernels are in the
-box; AMD just won't put its name behind them. Expect to self-diagnose issues rather than get
-support, and pin versions once a combination works.
+`rocm.nightlies.amd.com/v2/gfx1150/` still has **no torch wheel**, only the `rocm-sdk-*` packages.
+That no longer matters: the official PyTorch index now uses the same `rocm-sdk-device-gfx1150` package.
 
 ---
 
 ## Option 1 — Docker (recommended)
 
-Docker is already installed and the user is in the `docker` group. This is the recommended path:
-it isolates ~20 GB of ROCm from the host and leaves Omarchy's rolling packages alone.
+Docker is installed and the user is in the `docker` group. Docker keeps ROCm off the host and
+leaves Omarchy's rolling packages alone. Record every image you pull in
+[`llm/HOST-CHANGES.md`](llm/HOST-CHANGES.md); images land in `/var/lib/docker`.
 
-### Does the container's base distro (Ubuntu / Debian) matter?
+### Does the container's base distro matter?
 
-**No — not for GPU access.** This is the key thing to understand:
-
-- The **kernel driver** (`amdgpu` + `amdkfd`) lives on the **host**. Kernel 7.1.8 here.
-- The container ships **only ROCm userspace** — HIP runtime, rocBLAS, hipBLASLt, MIOpen.
-- The two talk through `/dev/kfd` and `/dev/dri`, which you bind in with `--device`.
-
-So an **Ubuntu 24.04 container runs perfectly on this Arch host.** There is no
-"driver installed in the container" and no host/container kernel-version match required.
-
-What *does* matter:
+**No, not for GPU access.** The kernel driver (`amdgpu` + `amdkfd`) runs on the **host**. The
+container holds only ROCm userspace and talks to the driver through `/dev/kfd` and `/dev/dri`. An Ubuntu
+container runs fine on this Arch host.
 
 | Concern | Status here |
 |---|---|
-| Host kernel must be ≥ ROCm userspace's KFD ABI | Kernel 7.1.8 is far newer than ROCm 7.2 needs — fine |
-| Container `render`/`video` GID must match host | **Irrelevant** — `/dev/kfd` is `0666` |
-| `--device=/dev/kfd --device=/dev/dri` must be passed | Required |
+| Host kernel ≥ what ROCm userspace needs | 7.3.6 vs 7.0 qualified — fine |
+| Container `render`/`video` GID must match host | **Irrelevant**, since `/dev/kfd` is `0666` |
+| `--device=/dev/kfd --device=/dev/dri` | Required |
 | `--ipc=host` (or large `--shm-size`) | Needed for DataLoader workers |
 
-Ubuntu is in fact the *better* base: AMD's apt repo (`repo.radeon.com/rocm/apt/latest/dists/`)
-publishes only **`jammy` (22.04)** and **`noble` (24.04)**. Debian has a separate, less-maintained
-tree at `repo.radeon.com/rocm/apt/debian/`. **Prefer Ubuntu 24.04 for a container base; use Debian
-only if you have an unrelated reason to.**
+### 1a. Recommended: the verified wheel in a plain Ubuntu image
 
-### 1a. Recommended: Ubuntu base + the verified wheel
-
-The `rocm/pytorch` images do not expose `PYTORCH_ROCM_ARCH` in their config, so their gfx1150
-coverage is unconfirmed. The pip wheel's coverage **is** confirmed (191 kernels, above). So the
-highest-confidence container is a plain ROCm runtime base with the known-good wheel installed:
+The wheels now bring their own ROCm userspace (the `rocm-sdk-*` packages), so the base image doesn't
+need ROCm. A plain Ubuntu base keeps the image smaller, and the gfx1150 coverage is the one verified above.
 
 ```dockerfile
 # Dockerfile.rocm
-FROM rocm/dev-ubuntu-24.04:7.2.4-complete
+FROM ubuntu:24.04
 
-RUN apt-get update && apt-get install -y python3.12 python3.12-venv python3-pip \
+RUN apt-get update && apt-get install -y --no-install-recommends python3.12 python3.12-venv ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 RUN python3.12 -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 
-# gfx1150 kernels verified present in this index
-RUN pip install --index-url https://download.pytorch.org/whl/rocm7.2 \
+# torch 2.15.0+rocm10.0 → pulls rocm[device-all,libraries]==10.0.* incl. rocm-sdk-device-gfx1150
+RUN pip install --index-url https://download.pytorch.org/whl/rocm10.0 \
         torch torchvision torchaudio
 
-# Persist MIOpen's JIT kernel cache so conv compiles happen once, not every run
+# Persist MIOpen's kernel cache so conv compiles happen once, not every run
 ENV MIOPEN_USER_DB_PATH=/cache/miopen \
     MIOPEN_CUSTOM_CACHE_DIR=/cache/miopen \
     PYTORCH_HIP_ALLOC_CONF=expandable_segments:True
@@ -160,143 +164,109 @@ WORKDIR /work
 docker build -f Dockerfile.rocm -t torch-rocm .
 ```
 
-### 1b. Quicker: AMD's prebuilt image
+`device-all` installs kernel packages for every GPU target, not just gfx1150. That costs disk space,
+but trimming it means fighting pip's dependency resolution, which isn't worth it.
+
+### 1b. Quicker: AMD's prebuilt image (ROCm 10.2)
 
 ```bash
-docker pull rocm/pytorch:rocm7.2.4_ubuntu24.04_py3.12_pytorch_release_2.10.0   # 10.4 GB
+docker pull rocm/pytorch:rocm10.2.0_ubuntu24.04_py3.12_pytorch_release_2.15.0   # 12.5 GB
 ```
 
-Available tags (verified on Docker Hub, newest first):
+Current tags (Docker Hub, 2026-11-18):
 
 | Tag | Size |
 |---|---|
-| `rocm7.14_ubuntu26.04_py3.14_pytorch_release_2.12.0` | 19.4 GB |
-| `rocm7.14_ubuntu24.04_py3.12_pytorch_release_2.12.0` | 19.4 GB |
-| `rocm7.2.4_ubuntu24.04_py3.12_pytorch_release_2.10.0` | 10.4 GB |
-| `rocm7.2.4_ubuntu22.04_py3.10_pytorch_release_2.10.0` | 10.2 GB |
+| `rocm10.2.0_ubuntu26.04_py3.14_pytorch_release_2.15.0` | 12.6 GB |
+| `rocm10.2.0_ubuntu24.04_py3.12_pytorch_release_2.15.0` (= `latest`) | 12.5 GB |
+| `rocm10.2.0_ubuntu24.04_py3.12_pytorch_release_2.14.0` | 12.4 GB |
+| `rocm10.1.0_ubuntu24.04_py3.12_pytorch_release_2.14.0` | 11.7 GB |
 
-Verify gfx1150 inside before trusting it:
+Its gfx1150 coverage is **not yet verified**; I didn't pull it. Check inside before relying on it:
 
 ```bash
-ls /opt/rocm/lib/rocblas/library/ | grep -c gfx1150   # want a non-zero count
+find / -name '*gfx1150*' -path '*rocblas*' 2>/dev/null | wc -l   # want a non-zero count
 ```
 
-If that returns 0, fall back to 1a.
+If it returns 0, use 1a. (The ROCm base images moved to `rocm/dev-ubuntu-24.04:10.2.0-full`; the
+`-complete` tag suffix stopped at 7.2.4.)
 
 ### Run command (either image)
 
 ```bash
+mkdir -p ~/.cache/miopen
 docker run -it --rm \
   --device=/dev/kfd --device=/dev/dri \
   --ipc=host --shm-size=8g \
-  --security-opt seccomp=unconfined \
+  --user "$(id -u):$(id -g)" \
   -v "$HOME/Work:/work" -w /work \
   -v "$HOME/.cache/miopen:/cache/miopen" \
   torch-rocm
 ```
 
-`--group-add video` is commonly cited but is unnecessary here given `0666` on `/dev/kfd`. Harmless to include.
+- `--group-add video` is often recommended, but it's unnecessary here given `0666` on `/dev/kfd`.
+- The earlier llama.cpp ROCm container needed `--security-opt seccomp=unconfined`. Try PyTorch without it
+  first, and add it only if HIP fails to initialise.
 
 ### The MIOpen cache mount — two caveats
 
-Two facts about `-v "$HOME/.cache/miopen:/cache/miopen"`, both confirmed against MIOpen source
-(`src/binary_cache.cpp`, `CMakeLists.txt`):
+These were confirmed in August against MIOpen source (`src/binary_cache.cpp`) and still apply.
 
-**1. The kernel cache is versioned — a ROCm upgrade silently invalidates it.**
-
-`binary_cache.cpp` appends a version subdirectory to whatever you point it at:
-
-```cpp
-const std::string cache_dir = !custom.empty() ? custom : MIOPEN_CACHE_DIR;
-const std::string version   = MAJOR + "." + MINOR + "." + PATCH + "." + TWEAK;
-p = miopen::ExpandUser(cache_dir) / version;
-```
-
-So the real path is `/cache/miopen/7.2.4.0/`, not `/cache/miopen/`. Bumping the image to a
-different ROCm release starts a **fresh, empty** cache dir — you re-pay the full JIT compile cost
-on the next run, and the old directory is orphaned rather than cleaned. This is expected behaviour,
-not a fault, but budget for a slow first run after any image bump and prune stale version
-directories occasionally:
+**1. The cache is versioned, so a ROCm upgrade silently starts a fresh one.** MIOpen appends
+`<major>.<minor>.<patch>.<tweak>` to the cache dir. The real path is `/cache/miopen/10.0.0.0/` for the
+1a wheel and `10.2.0.0/` for the 1b image. Bumping versions re-pays the compile cost and orphans
+the old directory:
 
 ```bash
-du -sh ~/.cache/miopen/*        # one dir per ROCm version ever run
+du -sh ~/.cache/miopen/*        # one dir per ROCm version ever run; prune old ones
 ```
 
-**2. The container runs as root, so the cache is root-owned on your host.**
-
-```
-$ ls -l ~/.cache/miopen
-drwxr-xr-x root root  7.2.4.0/
-```
-
-Harmless at runtime, but clearing it then needs `sudo`. To keep your own ownership, create the
-directory first and run as yourself:
-
-```bash
-mkdir -p ~/.cache/miopen
-docker run ... --user "$(id -u):$(id -g)" -v "$HOME/.cache/miopen:/cache/miopen" ...
-```
-
-If you don't pre-create it, the Docker daemon creates the host path as root before the container
-starts, and `--user` then leaves MIOpen unable to write to it.
-
-> With `--user`, `$HOME` inside the container is often unwritable. That is precisely why both
-> `MIOPEN_USER_DB_PATH` and `MIOPEN_CUSTOM_CACHE_DIR` are set to an explicit `/cache/miopen` in the
-> Dockerfile instead of relying on the defaults.
-
-Note the upstream defaults are two *different* directories — kernel cache in `~/.cache/miopen/`,
-user perf db in `~/.config/miopen/`. Collapsing both onto one mount is deliberate and safe; they
-use distinct filenames (`*.ukdb` / `miopen.udb` vs compiled `.hsaco` objects).
-
-> **Disk:** images are 10–20 GB and land in `/var/lib/docker`. You have 1.7 TB free — fine.
+**2. Run as yourself, or the cache becomes root-owned.** Pre-create `~/.cache/miopen` (as shown
+above). Otherwise Docker creates it as root, and `--user` then can't write to it. Both MIOpen
+variables point at `/cache/miopen` because `$HOME` inside a `--user` container is often unwritable.
+Pointing the kernel cache and the user perf db at the same directory is safe, because their filenames don't collide.
 
 ---
 
 ## Option 2 — Native Arch packages
 
-Simplest if you don't mind a system-wide install. Arch `extra` has PyTorch 2.13.0 built against
-ROCm 7.2.4 **and Python 3.14**, so the host interpreter works as-is:
+This is the simplest route, but it's a **system-wide install**, so it needs approval under the
+host-unchanged rule. Record it in the ledger. Arch `extra` has PyTorch 2.15.0 on ROCm 10.2 for **Python 3.14**:
 
 ```bash
-sudo pacman -S python-pytorch-opt-rocm python-torchvision rocm-smi-lib
+sudo pacman -S python-pytorch-opt-rocm python-torchvision
 ```
 
-- `-opt-` = AVX2-optimized CPU path; worth taking on Zen 5.
-- Pulls `rocm-hip-sdk`, `hipblaslt`, `miopen-hip`, `python-triton`, `python-aotriton`.
-- **~30 GB installed.**
-
-Trade-off: Omarchy rolls forward, so a `pacman -Syu` can move ROCm and PyTorch under you. Docker
-avoids that.
+- `-opt-` means the AVX2-optimized CPU path; worth taking on Zen 5.
+- It pulls in the ROCm HIP stack, `rocblas` (1.1 GiB), `hipblaslt` (2.9 GiB), `miopen-hip` (8.3 GiB),
+  `python-aotriton`, and more. **Expect roughly 20–30 GB.**
+- Trade-off: Omarchy rolls forward, so `omarchy update` / `pacman -Syu` can move ROCm and PyTorch under you.
 
 ---
 
 ## Option 3 — Native venv with upstream wheels
 
-Best when you want per-project pinning without Docker.
-
-**Python 3.14 is supported** — the ROCm index publishes `cp310` through `cp315`, including
-`cp314` and free-threaded `cp314t`, for `torch`, `torchvision`, `torchaudio`, and
-`pytorch-triton-rocm`. No need to install an older interpreter.
+This is the best choice for per-project pinning without Docker. Nothing system-wide is touched: everything
+lives in the project's `.venv`, and `uv` is already installed.
 
 ```bash
-sudo pacman -S uv
-uv venv --python 3.12          # 3.14 also works; 3.12 is the best-tested
-uv pip install --index-url https://download.pytorch.org/whl/rocm7.2 \
+uv venv --python 3.12          # 3.14 also has wheels; 3.12 is the best-tested
+uv pip install --index-url https://download.pytorch.org/whl/rocm10.0 \
       torch torchvision torchaudio
 ```
 
-These wheels bundle their own ROCm runtime (~6 GB per wheel), so no host ROCm install is needed —
-but the cost is paid per venv.
+The ROCm userspace comes in as `rocm-sdk-*` wheels. `uv`'s cache hardlinks them, so extra venvs are
+cheap. No host ROCm install is needed.
 
 ---
 
 ## Option 4 — CPU-only baseline
 
 Worth keeping. Zen 5 has AVX-512 with `VNNI` and `BF16`, and the iGPU shares the same LPDDR5x
-bandwidth as the CPU — so for small models the GPU win is modest.
+bandwidth as the CPU, so for small models the GPU win is modest. You don't need a system package:
 
 ```bash
-sudo pacman -S python-pytorch-opt     # ~1.5 GB, no ROCm
+uv pip install --index-url https://download.pytorch.org/whl/cpu torch
 ```
 
 ---
@@ -307,12 +277,11 @@ sudo pacman -S python-pytorch-opt     # ~1.5 GB, no ROCm
 # Fragmentation control on unified/GTT memory — recommended, always
 export PYTORCH_HIP_ALLOC_CONF=expandable_segments:True
 
-# Persist MIOpen's JIT-compiled conv kernels across runs (mitigates the gfx1150 MIOpen gap)
+# Persist MIOpen's compiled conv kernels across runs (no tuned perf-db for the 890M)
 export MIOPEN_USER_DB_PATH="$HOME/.cache/miopen"
 export MIOPEN_CUSTOM_CACHE_DIR="$HOME/.cache/miopen"
-export MIOPEN_FIND_MODE=FAST        # skip exhaustive autotune; big first-run win, untuned anyway
-# NOTE: the kernel cache lands in $MIOPEN_CUSTOM_CACHE_DIR/<rocm-version>/ , so upgrading
-#       ROCm starts an empty cache and the first conv run is slow again.
+export MIOPEN_FIND_MODE=FAST        # skip exhaustive autotune; big first-run win
+# NOTE: cache lands in $MIOPEN_CUSTOM_CACHE_DIR/<rocm-version>/ — a ROCm bump starts empty.
 
 # Lower idle power on an APU
 export GPU_MAX_HW_QUEUES=1
@@ -320,35 +289,25 @@ export GPU_MAX_HW_QUEUES=1
 
 ### On `HSA_OVERRIDE_GFX_VERSION`
 
-Most guides tell you to set `HSA_OVERRIDE_GFX_VERSION=11.0.0` for the 890M. **Do not set it by
-default here.** That flag makes the runtime load **gfx1100** kernels on RDNA 3.5 hardware. It was
-necessary when gfx1150 kernels didn't exist — but as verified above, they now ship in both the
-upstream wheel and Arch's ROCm 7.2.4. Overriding means running mistuned kernels for a different
-architecture.
+Many guides still tell you to set `HSA_OVERRIDE_GFX_VERSION=11.0.0` for the 890M. **Don't.** It makes
+the runtime load **gfx1100** kernels on RDNA 3.5 hardware. That was necessary when gfx1150 kernels didn't exist.
+They now ship in the official wheel's `rocm-sdk-device-gfx1150`, in Arch's ROCm 10.2, and in AMD's
+supported-hardware list.
 
-Use it only as a **fallback** if you hit `invalid device function` or `no kernel image is available`:
-
-```bash
-export HSA_OVERRIDE_GFX_VERSION=11.0.0
-```
+Use it only as a **fallback**, if you hit `invalid device function` or `no kernel image is available`.
 
 ---
 
 ## Memory
 
-VRAM carve-out is 512 MB; the GPU reaches system RAM through GTT (31 GB today). Most PyTorch work
-is fine with this, but some frameworks read the VRAM figure and refuse to start.
+The VRAM carve-out is 512 MB. The GPU reaches system RAM through GTT, which is **54 GiB** since Omarchy 4.6 set
+`ttm.pages_limit` to "all but 8 GiB" (up from half, about 31 GB). Most PyTorch work is fine with this.
+A model plus activations up to about 40–45 GiB leaves the desktop enough headroom.
 
-Two levers, both optional:
-
-1. **BIOS** → raise *UMA Frame Buffer Size*. Framework 13 exposes this. Increases the dedicated
-   carve-out that tools report.
-2. **Kernel param** → give the GPU more addressable system RAM:
-   ```
-   amdgpu.gttsize=49152        # MB; via your bootloader's kernel cmdline
-   ```
-
-Check current values:
+- **No kernel parameter is needed any more.** The August advice to add `amdgpu.gttsize` is obsolete:
+  Omarchy's `ttm.pages_limit` already sets the ceiling, and `amdgpu.gttsize` is deprecated in favour of it.
+- **BIOS → UMA Frame Buffer Size** (Framework 13 exposes it): raise it only if a specific tool reads
+  the VRAM figure and refuses to start. A larger carve-out is RAM the CPU loses permanently.
 
 ```bash
 cat /sys/class/drm/card1/device/mem_info_vram_total   # dedicated carve-out
@@ -359,9 +318,18 @@ cat /sys/class/drm/card1/device/mem_info_gtt_total    # GPU-addressable system R
 
 ## Verification
 
+**Quickest:** [`pytorch/gpu_check.py`](pytorch/gpu_check.py) checks that the GPU is used and that it gives the
+same answer as the CPU, then benchmarks matmul and conv on CPU vs GPU (exit code 1 if no GPU):
+
 ```bash
-rocminfo | grep -E 'Name:|gfx'          # expect gfx1150
-rocm-smi
+python pytorch/gpu_check.py
+```
+
+The manual equivalent:
+
+```bash
+rocminfo | grep -E 'Name:|gfx'          # expect gfx1150 (works on the host already)
+amd-smi
 
 python - <<'PY'
 import torch
@@ -369,7 +337,7 @@ print("torch      :", torch.__version__)
 print("hip        :", torch.version.hip)
 print("available  :", torch.cuda.is_available())
 print("device     :", torch.cuda.get_device_name(0))
-print("capability :", torch.cuda.get_device_properties(0))
+print("arch       :", torch.cuda.get_device_properties(0).gcnArchName)   # want gfx1150, not gfx1100
 
 a = torch.randn(4096, 4096, device="cuda")
 b = torch.randn(4096, 4096, device="cuda")
@@ -382,24 +350,28 @@ q = torch.randn(2, 8, 1024, 64, device="cuda", dtype=torch.float16)
 o = torch.nn.functional.scaled_dot_product_attention(q, q, q)
 torch.cuda.synchronize()
 print("sdpa ok    :", o.shape)
+
+# exercises MIOpen (conv) — first run may pause to compile
+x = torch.randn(8, 64, 128, 128, device="cuda", dtype=torch.float16)
+w = torch.nn.Conv2d(64, 64, 3, padding=1).cuda().half()
+torch.cuda.synchronize(); y = w(x); torch.cuda.synchronize()
+print("conv ok    :", y.shape)
 PY
 ```
 
-Expected: `available: True`, device name reporting the 890M / gfx1150.
+Expected output: `available: True` and `arch: gfx1150`.
 
-**Benchmark GEMM vs conv separately** — given the MIOpen gap, they will not scale alike:
+**Benchmark GEMM and conv separately**, because they won't scale alike:
 
 ```bash
 python -c "
 import torch, time
-for shape in [(4096,4096)]:
-    a=torch.randn(*shape,device='cuda',dtype=torch.float16)
-    for _ in range(3): a@a
-    torch.cuda.synchronize(); t=time.time()
-    for _ in range(20): a@a
-    torch.cuda.synchronize()
-    n=2*shape[0]**3*20
-    print(f'{shape}: {n/(time.time()-t)/1e12:.2f} TFLOP/s fp16')
+a=torch.randn(4096,4096,device='cuda',dtype=torch.float16)
+for _ in range(3): a@a
+torch.cuda.synchronize(); t=time.time()
+for _ in range(20): a@a
+torch.cuda.synchronize()
+print(f'{2*4096**3*20/(time.time()-t)/1e12:.2f} TFLOP/s fp16')
 "
 ```
 
@@ -407,41 +379,43 @@ for shape in [(4096,4096)]:
 
 ## The NPU (XDNA2) — not usable from PyTorch
 
-The NPU is live on this machine (`amdxdna` loaded, `/dev/accel/accel0` present), but:
-
-- **There is no `torch.device` for XDNA.** ROCm does not target it; PyTorch cannot dispatch to it.
-- Reaching it requires ONNX Runtime with the Vitis AI EP, or AMD's low-level IRON/Peano stack.
-- Linux support is preview-grade; the tooling is Windows-first.
-- The workflow is export-to-ONNX-then-quantize — an **inference** accelerator, not a training target.
-
-Treat it as out of scope for PyTorch. Revisit only for deployment-time INT8 inference.
+The NPU is live (`amdxdna` loaded, `/dev/accel/accel0`), but **there is no `torch.device` for XDNA**,
+and ROCm doesn't target it. Reaching it takes ONNX Runtime with the Vitis AI EP or AMD's IRON/Peano
+stack, using an export-to-ONNX-then-quantize workflow. That makes it an inference accelerator, not a training target. Linux
+support is preview-grade, so treat it as out of scope for PyTorch.
 
 ---
 
 ## Recommendation
 
-1. **Start with Option 1a** — Ubuntu 24.04 ROCm base + the range-verified ROCm 7.2 wheel. Highest
-   confidence, zero host contamination, immune to `pacman -Syu`.
-2. Run the verification script. Confirm `gfx1150`, not a gfx1100 override.
-3. **Do not set `HSA_OVERRIDE_GFX_VERSION` unless something actually fails.**
-4. Bind-mount the MIOpen cache from day one if you touch CNNs — `mkdir -p ~/.cache/miopen`
-   first, and remember it resets on every ROCm version bump.
-5. Pin your working image digest once it's green — this configuration is unsupported by AMD, so
-   reproducibility is on you.
+1. **Start with Option 1a** (plain Ubuntu image plus the `rocm10.0` wheels). gfx1150 is verified through
+   `rocm-sdk-device-gfx1150`, nothing touches the host, and `pacman -Syu` can't break it. Or use **Option 3** if you'd
+   rather have a venv than Docker. It's the same wheels, and also leaves the host alone.
+2. Run the verification script and confirm `arch: gfx1150`, not a gfx1100 override.
+3. **Don't set `HSA_OVERRIDE_GFX_VERSION` unless something actually fails.**
+4. Mount the MIOpen cache from day one if you use CNNs (`mkdir -p ~/.cache/miopen` first).
+5. Pin the image digest or the `uv.lock` once it's green. AMD supports the hardware, but not on Arch,
+   so reproducibility is on you.
+6. When a `rocm10.1` / `rocm10.2` torch build appears on the PyTorch index, re-check that it still depends on
+   `rocm-sdk-device-gfx1150` before moving to it.
 
 ---
 
 ## Sources
 
-- [ROCm issue #5108 — Ryzen AI 9 HX 370 w/ Radeon 890M gfx1150](https://github.com/ROCm/ROCm/issues/5108)
-- [ROCm Device Support Wishlist (discussion #4276)](https://github.com/ROCm/ROCm/discussions/4276)
-- [AMD Radeon native Linux compatibility matrix](https://rocm.docs.amd.com/projects/radeon/en/latest/docs/compatibility/native_linux/native_linux_compatibility.html)
-- [ROCm compatibility matrix (7.12 preview)](https://rocm.docs.amd.com/en/7.12.0-preview/compatibility/compatibility-matrix.html)
-- [llm-tracker.info — AMD GPUs](https://llm-tracker.info/howto/AMD-GPUs)
-- [Framework Community — ROCm on Ryzen AI 300 Series](https://community.frame.work/t/amd-rocm-does-not-support-the-amd-ryzen-ai-300-series-gpus/68767)
-- [PyTorch ROCm 7.2 wheel index](https://download.pytorch.org/whl/rocm7.2/)
-- [AMD TheRock nightly wheel index](https://rocm.nightlies.amd.com/v2/)
-- Local inspection: `extra.files` (Arch `extra`, ROCm 7.2.4), `rocm/pytorch` Docker Hub tag list,
-  HTTP range read of `torch-2.13.0+rocm7.2-cp312` wheel central directory, `/sys/devices/virtual/kfd`.
+- [ROCm 10.2 install — Ryzen](https://rocm.docs.amd.com/en/latest/install/rocm.html?fam=ryzen&w=compute&os=ubuntu&ubuntu-ver=26.04.1&i=runfile&gfx=gfx1151&gpu=amd-ryzen-ai-max-pro-495#install-rocm)
+- [ROCm compatibility matrix](https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html)
+- [ROCm 10.2.0 release notes](https://rocm.docs.amd.com/en/latest/about/release-notes.html)
+- [ROCm issue #5108 — Ryzen AI 9 HX 370 w/ Radeon 890M gfx1150 (closed)](https://github.com/ROCm/ROCm/issues/5108)
+- [ROCm/TheRock #8659 — Strix Point kernel tuning](https://github.com/ROCm/TheRock/issues/8659)
+- [PyTorch ROCm 10.0 wheel index](https://download.pytorch.org/whl/rocm10.0/)
+- [AMD TheRock nightly index](https://rocm.nightlies.amd.com/v2/)
+- [rocm/pytorch tags](https://hub.docker.com/r/rocm/pytorch/tags)
+- [Arch `miopen-hip` file list](https://archlinux.org/packages/extra/x86_64/miopen-hip/files/)
+- [Omarchy 4.6 release notes](https://omarchy.org/news/2026/12/omarchy-4-6/) (iGPU memory change)
+- Local inspection (2026-12-05): `rocminfo`, `/sys/class/drm/card1/device/mem_info_*`, `/proc/cmdline`,
+  HTTP range reads of the central directories and `METADATA` of `torch-2.15.0+rocm10.0-cp312`,
+  `torchvision-0.29.2+rocm10.0` and `rocm_sdk_device_gfx1150-10.0.0`, the `rocm-10.0.0` sdist's `requires.txt`,
+  the archlinux.org package search API, and the Docker Hub tag API.
 
-*Compiled 2026-08-22. No changes were made to this system; all findings are from read-only inspection.*
+*Compiled 2026-08-22, revised 2026-12-05. Both passes were read-only: nothing was installed or changed on this system.*
