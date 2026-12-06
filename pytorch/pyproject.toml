@@ -1,0 +1,29 @@
+[project]
+name = "pytorch"
+version = "0.1.0"
+description = "PyTorch on ROCm (Radeon 890M, gfx1150): GPU check and CPU vs GPU benchmark"
+readme = "README.md"
+authors = [
+    { name = "Shawn Cicoria", email = "github@cicoria.com" }
+]
+requires-python = ">=3.12"
+# AMD's ROCm 10.2 builds; the [device-gfx1150] extra pulls only this GPU's kernels.
+dependencies = [
+    "torch[device-gfx1150]==2.15.0+rocm10.2.0",
+    "torchvision[device-gfx1150]==0.29.2+rocm10.2.0",
+    "torchaudio==2.11.1+rocm10.2.0",
+]
+
+# Same as `uv pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ ...`:
+# AMD's index replaces PyPI for this project.
+[[tool.uv.index]]
+name = "amd-rocm"
+url = "https://stable.repo.amd.com/rocm/whl-next/"
+default = true
+
+[project.scripts]
+pytorch = "pytorch:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"

@@ -82,6 +82,23 @@ So pip also installs AMD's ROCm SDK wheels (served from `stable.repo.amd.com` th
 Companion wheels on the same index: `torchvision 0.29.2+rocm10.0` (requires `torch>=2.14.0`, so
 it's compatible) and `torchaudio 2.11.1+rocm10.0`. Torch has wheels for cp312 and cp314.
 
+### AMD's own wheel index — **ROCm 10.2 builds, gfx1150-only install (recommended)**
+
+`https://stable.repo.amd.com/rocm/whl-next/` carries **`torch 2.15.0+rocm10.2.0`** (newer ROCm than
+pytorch.org's `rocm10.0`), plus `torchvision 0.29.2+rocm10.2.0` and `torchaudio 2.11.1+rocm10.2.0`.
+The `[device-gfx1150]` extra pulls **only this GPU's kernels** (`amd-torch-device-gfx1150`,
+`amd-torch-device-gfx115x`, `rocm-sdk-device-gfx1150`) instead of every target. Verified working on this
+machine on 2026-12-05 (see [Measured results](#measured-results-2026-12-05)).
+
+```bash
+uv pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ \
+    "torch[device-gfx1150]==2.15.0+rocm10.2.0" \
+    "torchvision[device-gfx1150]==0.29.2+rocm10.2.0" \
+    "torchaudio==2.11.1+rocm10.2.0"
+```
+
+The project form of this is [`pytorch/pyproject.toml`](pytorch/pyproject.toml): `cd pytorch && uv sync`.
+
 ### Arch `extra` (ROCm 10.2) — **gfx1150 present**
 
 These figures come from the archlinux.org package and file listings:
@@ -249,14 +266,24 @@ sudo pacman -S python-pytorch-opt-rocm python-torchvision
 This is the best choice for per-project pinning without Docker. Nothing system-wide is touched: everything
 lives in the project's `.venv`, and `uv` is already installed.
 
+**Use the ready project:** `cd pytorch && uv sync && uv run python gpu_check.py`. It pins AMD's ROCm 10.2
+wheels with only the gfx1150 kernels (see
+[AMD's own wheel index](#amds-own-wheel-index--rocm-102-builds-gfx1150-only-install-recommended)).
+
+To set it up by hand instead:
+
 ```bash
-uv venv --python 3.12          # 3.14 also has wheels; 3.12 is the best-tested
-uv pip install --index-url https://download.pytorch.org/whl/rocm10.0 \
-      torch torchvision torchaudio
+uv venv --python 3.12
+uv pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ \
+    "torch[device-gfx1150]==2.15.0+rocm10.2.0" \
+    "torchvision[device-gfx1150]==0.29.2+rocm10.2.0" \
+    "torchaudio==2.11.1+rocm10.2.0"
 ```
 
-The ROCm userspace comes in as `rocm-sdk-*` wheels. `uv`'s cache hardlinks them, so extra venvs are
-cheap. No host ROCm install is needed.
+The alternative is pytorch.org's `rocm10.0` index (`--index-url https://download.pytorch.org/whl/rocm10.0
+torch torchvision torchaudio`). It's an older ROCm and installs kernels for every GPU (`device-all`).
+
+The ROCm userspace comes in as `rocm-sdk-*` wheels, and no host ROCm install is needed.
 
 ---
 
@@ -377,6 +404,34 @@ print(f'{2*4096**3*20/(time.time()-t)/1e12:.2f} TFLOP/s fp16')
 
 ---
 
+## Measured results (2026-12-05)
+
+`pytorch/gpu_check.py`, torch 2.15.0+rocm10.2.0 from AMD's index, HIP 7.17, Python 3.12:
+
+| Test | CPU (24 threads) | 890M | Speed-up |
+|---|---|---|---|
+| matmul 4096 fp32 | 0.89–0.94 TFLOP/s | 0.96 TFLOP/s | **~1.0x** |
+| matmul 4096 fp16 | – | 9.1–10.2 TFLOP/s | ~10x vs CPU fp32 |
+| conv2d 3×3 64ch fp32 | 15.9–17.7 ms | 2.7–2.9 ms | **~6x** |
+
+- **Use fp16/bf16 on this GPU.** fp32 GEMM is no faster than the Zen 5 CPU. That points to untuned fp32
+  BLAS kernels for gfx1150 (compare [TheRock #8659](https://github.com/ROCm/TheRock/issues/8659)). The cause
+  is not yet investigated.
+- `MIOpen: Warning [ParseAndLoadDb] File is unreadable: …gfx1150_8.HIP.fdb.txt` is harmless. There's no
+  find-db for the 890M, so MIOpen compiles kernels instead.
+
+## ⚠️ The GPU also runs the desktop
+
+The 890M renders Hyprland. A ROCm compute job runs on the same GPU, and if one GPU kernel runs too long,
+Hyprland's frames wait behind it. The kernel then declares a `ring gfx timeout`, resets the GPU, and
+**Hyprland aborts, taking the session with it.** This happened on 2026-12-05 during an fp32 test that
+switched BLAS backends (`torch.backends.cuda.preferred_blas_library`). It printed
+`Attempting to use CK GEMM on an unsupported architecture` just before.
+
+- Save your work before experiments. Ordinary short kernels (like `gpu_check.py`) ran fine repeatedly.
+- **Don't switch BLAS backends** (`preferred_blas_library`, `TORCH_BLAS_PREFER_HIPBLASLT`) on this GPU.
+- For long jobs, break work into smaller operations. Or run from a TTY with no desktop session.
+
 ## The NPU (XDNA2) — not usable from PyTorch
 
 The NPU is live (`amdxdna` loaded, `/dev/accel/accel0`), but **there is no `torch.device` for XDNA**,
@@ -388,9 +443,9 @@ support is preview-grade, so treat it as out of scope for PyTorch.
 
 ## Recommendation
 
-1. **Start with Option 1a** (plain Ubuntu image plus the `rocm10.0` wheels). gfx1150 is verified through
-   `rocm-sdk-device-gfx1150`, nothing touches the host, and `pacman -Syu` can't break it. Or use **Option 3** if you'd
-   rather have a venv than Docker. It's the same wheels, and also leaves the host alone.
+1. **Start with Option 3 using the ready project** (`cd pytorch && uv sync`). It installs AMD's ROCm 10.2
+   wheels with only the gfx1150 kernels, has been verified working on this machine, and doesn't touch the
+   host. Use **Option 1a** if you want Docker isolation; AMD's index works there too.
 2. Run the verification script and confirm `arch: gfx1150`, not a gfx1100 override.
 3. **Don't set `HSA_OVERRIDE_GFX_VERSION` unless something actually fails.**
 4. Mount the MIOpen cache from day one if you use CNNs (`mkdir -p ~/.cache/miopen` first).
@@ -418,4 +473,4 @@ support is preview-grade, so treat it as out of scope for PyTorch.
   `torchvision-0.29.2+rocm10.0` and `rocm_sdk_device_gfx1150-10.0.0`, the `rocm-10.0.0` sdist's `requires.txt`,
   the archlinux.org package search API, and the Docker Hub tag API.
 
-*Compiled 2026-08-22, revised 2026-12-05. Both passes were read-only: nothing was installed or changed on this system.*
+*Compiled 2026-08-22, revised 2026-12-05. The research was read-only. The PyTorch venv in `pytorch/.venv` was installed by the user; no system packages were changed.*
