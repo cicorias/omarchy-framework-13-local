@@ -8,8 +8,10 @@ FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 FROM ubuntu:24.04
 COPY --from=uv /uv /uvx /usr/local/bin/
 
+# libgomp1 (OpenMP) and libatomic1: system libraries torch links against that a bare Ubuntu lacks.
+# Everything ROCm (HIP, rocBLAS, MIOpen, ...) comes in the rocm-sdk wheels.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates libgomp1 libatomic1 \
  && rm -rf /var/lib/apt/lists/*
 
 # Venv and Python live outside /work, so mounting the project at runtime never hides or clashes

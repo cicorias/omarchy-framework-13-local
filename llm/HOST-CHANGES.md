@@ -19,6 +19,15 @@ Baseline before any change: [`baseline-2026-10-03.txt`](baseline-2026-10-03.txt)
 | 9 | Files in `~/Work/llm/` and `~/Work/docs/local-llm-containers.md` | your repo | small | `git` / `rm` |
 | 10 | Claude Code `permissions.ask` rules (package installs and `sudo` always prompt) | `~/.claude/settings.json` | — | delete the `permissions` block |
 
+## Changes made (2026-12-05) — PyTorch on ROCm
+
+| # | Change | Where it lives | Size | Undo |
+|---|---|---|---|---|
+| 11 | Image `torch-rocm:py3.12`, built from `~/Work/pytorch/Dockerfile` (torch 2.15.0+rocm10.2.0, `309bba235c37`) | `/var/lib/docker` | 9.31 GB | `docker image rm torch-rocm:py3.12` |
+| 12 | BuildKit cache for the image, including the uv download cache mount | `/var/lib/docker` (buildkit) | several GB | `docker builder prune` |
+| 13 | MIOpen kernel cache, created by `run.sh` on the first container run | `~/.cache/miopen` | grows with use | `rm -rf ~/.cache/miopen` |
+| 14 | Project venv (installed by you with `uv pip install`, then managed by `uv sync`) | `~/Work/pytorch/.venv` | several GB | `rm -rf ~/Work/pytorch/.venv` |
+
 Built and then removed during testing: `local/ollama-vulkan` image and its build cache. It turned out to be unnecessary; see the docs.
 
 Never touched: pacman/AUR packages, `/etc`, kernel cmdline/bootloader, sysctl, udev, BIOS, systemd units. Docker was already installed and socket-activated.
