@@ -5,6 +5,7 @@ Run inside the torch-rocm container or a ROCm venv (see ../rocm.md):
     python pytorch/gpu_check.py
 Exit code 0 = GPU works and results match the CPU; 1 = no GPU or wrong results.
 """
+import copy
 import os
 import sys
 import time
@@ -58,7 +59,8 @@ def main():
     x_h, y_h = x_gpu.half(), y_gpu.half()
     img_cpu = torch.randn(8, 64, 128, 128)
     conv_cpu = torch.nn.Conv2d(64, 64, 3, padding=1)
-    img_gpu, conv_gpu = img_cpu.cuda(), conv_cpu.cuda()
+    # .cuda() moves a module in place, so copy it first or the CPU test would run on the GPU too
+    img_gpu, conv_gpu = img_cpu.cuda(), copy.deepcopy(conv_cpu).cuda()
 
     tests = [
         ("matmul 4096 fp32", lambda: x_cpu @ y_cpu, lambda: x_gpu @ y_gpu, flops),
