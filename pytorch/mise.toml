@@ -1,0 +1,49 @@
+# PyTorch on ROCm (Radeon 890M, gfx1150).
+#   Python version : .python-version   (one file, read by mise, uv and the Docker build)
+#   Dependencies   : pyproject.toml + uv.lock  (AMD's ROCm 10.2 wheels)
+#   Virtualenv     : .venv, made by uv; mise creates it if missing and activates it on cd
+#   Environment    : .env (copy .env.example), loaded by mise and passed to the container
+# First time: `mise trust` in this folder, then `mise run sync`.
+min_version = "2026.12.0"
+
+[settings]
+# Take the Python version from .python-version instead of pinning it here.
+idiomatic_version_file_enable_tools = ["python"]
+# uv.lock present -> create .venv with `uv sync` if missing, and activate it.
+python.uv_venv_auto = "create|source"
+
+[tools]
+uv = "0.13.13"   # matches uv_build>=0.13.13,<0.14 in pyproject.toml
+
+[env]
+_.file = ".env"
+
+[tasks.sync]
+description = "Install the locked dependencies into .venv"
+run = "./run.sh sync"
+dir = "{{config_root}}"
+
+[tasks.check]
+description = "GPU check + CPU vs GPU benchmark (uses the GPU that also runs the desktop)"
+run = "./run.sh check"
+dir = "{{config_root}}"
+
+[tasks.info]
+description = "Show Python, uv, venv, .env and image settings"
+run = "./run.sh info"
+dir = "{{config_root}}"
+
+[tasks."docker:build"]
+description = "Build the container image (Python from .python-version, deps from uv.lock)"
+run = "./run.sh docker-build"
+dir = "{{config_root}}"
+
+[tasks."docker:check"]
+description = "Run gpu_check.py inside the container"
+run = "./run.sh docker-check"
+dir = "{{config_root}}"
+
+[tasks."docker:shell"]
+description = "Interactive shell in the container with GPU access"
+run = "./run.sh docker-shell"
+dir = "{{config_root}}"

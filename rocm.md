@@ -266,7 +266,11 @@ sudo pacman -S python-pytorch-opt-rocm python-torchvision
 This is the best choice for per-project pinning without Docker. Nothing system-wide is touched: everything
 lives in the project's `.venv`, and `uv` is already installed.
 
-**Use the ready project:** `cd pytorch && uv sync && uv run python gpu_check.py`. It pins AMD's ROCm 10.2
+**Use the ready project:** `cd pytorch && uv sync && uv run python gpu_check.py`. Or, with mise
+(`mise trust` once), use `mise run sync | check | info | docker:build | docker:check | docker:shell`. The
+tasks call `pytorch/run.sh`. mise reads the Python version from `.python-version`, creates and activates
+uv's `.venv`, and loads `.env` (template: `.env.example`). `pytorch/Dockerfile` builds the same
+locked environment in a container. It pins AMD's ROCm 10.2
 wheels with only the gfx1150 kernels (see
 [AMD's own wheel index](#amds-own-wheel-index--rocm-102-builds-gfx1150-only-install-recommended)).
 
